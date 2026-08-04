@@ -1,0 +1,10 @@
+name: first-workflow-Two
+on: workflow_dispatch
+jobs:
+  first-job:
+    runs-on: ubuntu-latest
+    steps:
+      - name: All-Steps
+        run: |
+          echo "Hello there"
+          echo "Now leave"
