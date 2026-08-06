@@ -1,4 +1,4 @@
-name: Auto Create PR - M2
+name: Auto Create PR
 
 on:
   push:
@@ -23,14 +23,27 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          echo "::group::Context"
+          echo "GITHUB_REF          = $GITHUB_REF"
+          echo "GITHUB_SHA          = $GITHUB_SHA"
+          echo "GITHUB_ACTOR        = $GITHUB_ACTOR"
+          echo "GITHUB_REPOSITORY   = $GITHUB_REPOSITORY"
+          echo "ALLOWED_BASES       = $ALLOWED_BASES"
+          echo "::endgroup::"
+
+          # Confirm gh sees the token and who it's authenticated as
+          echo "::group::gh auth status"
+          gh auth status || echo "gh auth status returned non-zero"
+          echo "::endgroup::"
+
           BRANCH="${GITHUB_REF#refs/heads/}"
+          echo "Parsed BRANCH = '$BRANCH'"
 
           # Expect pattern: feature/<BASE>_<name>
-          # Strip the leading "feature/" prefix
           REST="${BRANCH#feature/}"
-
-          # Base is everything before the first underscore
           BASE="${REST%%_*}"
+          echo "Stripped REST = '$REST'"
+          echo "Parsed  BASE  = '$BASE'"
 
           # Validate the pattern actually matched (must contain an underscore)
           if [ "$REST" = "$BASE" ]; then
@@ -43,15 +56,23 @@ jobs:
             echo "::error::'$BASE' is not an allowed base branch. Allowed: $ALLOWED_BASES"
             exit 1
           fi
+          echo "BASE '$BASE' is in the allowed list."
 
           # Skip if an open PR already exists for this branch
-          if gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number' | grep -q .; then
-            echo "PR already exists for $BRANCH"
+          echo "::group::Existing PR check"
+          EXISTING="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')"
+          echo "Existing open PR number for '$BRANCH': '${EXISTING:-none}'"
+          echo "::endgroup::"
+
+          if [ -n "$EXISTING" ]; then
+            echo "PR #$EXISTING already exists for $BRANCH; skipping."
             exit 0
           fi
 
+          echo "Creating PR: $BRANCH -> $BASE"
           gh pr create \
             --base "$BASE" \
             --head "$BRANCH" \
             --title "Auto PR: $BRANCH → $BASE" \
-            --body "Automated PR created from push to \`$BRANCH\`, targeting \`$BASE\`."
+            --body "Automated PR created from push to \`$BRANCH\`, targeting \`$BASE\`." \
+            && echo "PR created successfully."
