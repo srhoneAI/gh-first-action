@@ -1,0 +1,51 @@
+name: Auto Create PR
+
+on:
+  push:
+    branches:
+      - '*/**'   # only branches containing a slash (prefix/name)
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  create-pr:
+    runs-on: ubuntu-latest
+    env:
+      # Allowed base branches
+      ALLOWED_BASES: "main Hotfix Update develop"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create Pull Request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BRANCH="${GITHUB_REF#refs/heads/}"
+          BASE="${BRANCH%%/*}"   # prefix before the first slash
+
+          # Validate BASE against the allowed list
+          if ! echo " $ALLOWED_BASES " | grep -q " $BASE "; then
+            echo "::error::'$BASE' is not an allowed base branch. Allowed: $ALLOWED_BASES"
+            exit 1
+          fi
+
+          # Don't PR a base branch into itself
+          if [ "$BRANCH" = "$BASE" ]; then
+            echo "Push is to a base branch itself; skipping."
+            exit 0
+          fi
+
+          # Skip if an open PR already exists for this branch
+          if gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number' | grep -q .; then
+            echo "PR already exists for $BRANCH"
+            exit 0
+          fi
+
+          gh pr create \
+            --base "$BASE" \
+            --head "$BRANCH" \
+            --title "Auto PR: $BRANCH → $BASE" \
+            --body "Automated PR created from push to \`$BRANCH\`, targeting \`$BASE\`."
