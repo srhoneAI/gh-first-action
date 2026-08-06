@@ -1,0 +1,57 @@
+name: Auto Create PR - M2
+
+on:
+  push:
+    branches:
+      - 'feature/**'   # only feature branches
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  create-pr:
+    runs-on: ubuntu-latest
+    env:
+      # Allowed base branches
+      ALLOWED_BASES: "main Hotfix Update develop QA"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create Pull Request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          BRANCH="${GITHUB_REF#refs/heads/}"
+
+          # Expect pattern: feature/<BASE>_<name>
+          # Strip the leading "feature/" prefix
+          REST="${BRANCH#feature/}"
+
+          # Base is everything before the first underscore
+          BASE="${REST%%_*}"
+
+          # Validate the pattern actually matched (must contain an underscore)
+          if [ "$REST" = "$BASE" ]; then
+            echo "::error::Branch '$BRANCH' does not match expected pattern feature/<BASE>_<name>"
+            exit 1
+          fi
+
+          # Validate BASE against the allowed list
+          if ! echo " $ALLOWED_BASES " | grep -q " $BASE "; then
+            echo "::error::'$BASE' is not an allowed base branch. Allowed: $ALLOWED_BASES"
+            exit 1
+          fi
+
+          # Skip if an open PR already exists for this branch
+          if gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number' | grep -q .; then
+            echo "PR already exists for $BRANCH"
+            exit 0
+          fi
+
+          gh pr create \
+            --base "$BASE" \
+            --head "$BRANCH" \
+            --title "Auto PR: $BRANCH → $BASE" \
+            --body "Automated PR created from push to \`$BRANCH\`, targeting \`$BASE\`."
