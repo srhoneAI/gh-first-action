@@ -1,0 +1,140 @@
+name: Auto Create PR
+
+# ---------------------------------------------------------------------------
+# WHAT THIS WORKFLOW DOES
+# Fires on every push to a branch named  feature/<BASE>_<name>
+# e.g.  feature/dev_MyThing  ->  opens a PR from that branch INTO 'develop'
+# The <BASE> prefix (before the first underscore) decides the target branch.
+# ---------------------------------------------------------------------------
+
+"on":
+  push:
+    branches:
+      - 'feature/**'   # only fire for branches under the feature/ namespace
+
+# GITHUB_TOKEN scopes this workflow's auto-generated token needs.
+# 'contents: read' lets checkout read the repo.
+# 'pull-requests: write' lets gh create the PR and request reviewers.
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  create-pr:
+    runs-on: ubuntu-latest
+    env:
+      # Canonical base branch names that a PR is allowed to target.
+      # This is the safety net: whatever the prefix resolves to must appear here.
+      ALLOWED_BASES: "main Hotfix Update develop QA"
+
+      # Default reviewers to request on every auto-PR.
+      # Space-separated. Use GitHub usernames (e.g. octocat) or team slugs
+      # in org/team form (e.g. my-org/backend-team).
+      # NOTE: the PR author cannot review their own PR, so don't list the
+      # person who normally pushes these branches.
+      DEFAULT_REVIEWERS: "srhoneAI"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Create Pull Request
+        env:
+          # gh (GitHub CLI) authenticates by reading GH_TOKEN from the env.
+          # github.token is the per-run token GitHub auto-generates; its
+          # abilities are limited by the 'permissions:' block above.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "::group::Context"
+          echo "GITHUB_REF        = $GITHUB_REF"
+          echo "GITHUB_REPOSITORY = $GITHUB_REPOSITORY"
+          echo "ALLOWED_BASES     = $ALLOWED_BASES"
+          echo "DEFAULT_REVIEWERS = $DEFAULT_REVIEWERS"
+          echo "::endgroup::"
+
+          # GITHUB_REF looks like 'refs/heads/feature/dev_MyThing'.
+          # "${GITHUB_REF#refs/heads/}" strips the leading 'refs/heads/'
+          # prefix, leaving just the branch name.
+          #   ${var#pattern}  = remove SHORTEST match of pattern from the FRONT
+          BRANCH="${GITHUB_REF#refs/heads/}"
+          echo "Parsed BRANCH = '$BRANCH'"
+
+          # Now strip the leading 'feature/' so we're left with '<BASE>_<name>'.
+          # For 'feature/dev_MyThing' this yields 'dev_MyThing'.
+          REST="${BRANCH#feature/}"
+
+          # Take everything BEFORE the first underscore = the base prefix.
+          #   ${var%%pattern} = remove LONGEST match of pattern from the BACK.
+          #   The pattern '_*' means "an underscore followed by anything",
+          #   so the longest match from the back is '_MyThing', and removing
+          #   it leaves 'dev'. (Use %% not % so that names containing more
+          #   underscores, like dev_My_Thing, still give base 'dev'.)
+          RAW_BASE="${REST%%_*}"
+          echo "Stripped REST  = '$REST'"
+          echo "Raw prefix     = '$RAW_BASE'"
+
+          # If there was NO underscore, the two strings are identical, meaning
+          # the branch didn't match 'feature/<BASE>_<name>'. Bail out clearly.
+          if [ "$REST" = "$RAW_BASE" ]; then
+            echo "::error::Branch '$BRANCH' does not match expected pattern feature/<BASE>_<name>"
+            exit 1
+          fi
+
+          # Lowercase the prefix so matching is case-insensitive.
+          # 'tr' translates every A-Z character to its a-z equivalent, so
+          # 'Dev', 'DEV', and 'dev' all become 'dev'.
+          LOWER_BASE="$(echo "$RAW_BASE" | tr '[:upper:]' '[:lower:]')"
+          echo "Lowercased     = '$LOWER_BASE'"
+
+          # Alias map: turn a (lowercased) prefix into the CANONICAL branch name.
+          # This is where 'dev' becomes 'develop'. The '|' lists alternatives
+          # that map to the same result, so both 'dev' and 'develop' -> develop.
+          # The '*' case is the catch-all: an unrecognized prefix passes through
+          # unchanged and will be caught by the allowed-list check below.
+          case "$LOWER_BASE" in
+            dev|develop) BASE="develop" ;;
+            main|master) BASE="main" ;;
+            hotfix|hf)   BASE="Hotfix" ;;
+            update|upd)  BASE="Update" ;;
+            qa)          BASE="QA" ;;
+            *)           BASE="$RAW_BASE" ;;
+          esac
+          echo "Resolved BASE  = '$BASE'"
+
+          # Safety net: the resolved base MUST be in ALLOWED_BASES.
+          # The surrounding spaces (" $BASE ") ensure we match whole words only,
+          # so 'QA' can't accidentally match inside some longer string.
+          if ! echo " $ALLOWED_BASES " | grep -q " $BASE "; then
+            echo "::error::'$BASE' (from prefix '$RAW_BASE') is not an allowed base. Allowed: $ALLOWED_BASES"
+            exit 1
+          fi
+          echo "BASE '$BASE' is allowed."
+
+          # Don't open a second PR if one is already open for this branch.
+          # gh returns the number of the first matching open PR (or empty).
+          EXISTING="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number')"
+          if [ -n "$EXISTING" ]; then
+            echo "PR #$EXISTING already exists for $BRANCH; skipping."
+            exit 0
+          fi
+
+          # Turn the space-separated DEFAULT_REVIEWERS string into repeated
+          # '--reviewer X' CLI flags. We build a bash ARRAY so each reviewer
+          # is passed as its own argument (safe even if names had odd chars).
+          REVIEWER_ARGS=()
+          for r in $DEFAULT_REVIEWERS; do
+            REVIEWER_ARGS+=(--reviewer "$r")
+          done
+
+          echo "Creating PR: $BRANCH -> $BASE (reviewers: ${DEFAULT_REVIEWERS:-none})"
+
+          # Create the PR. "${REVIEWER_ARGS[@]}" expands to zero or more
+          # '--reviewer X' pairs; if DEFAULT_REVIEWERS was empty, it expands to
+          # nothing and the flag is simply omitted.
+          gh pr create \
+            --base "$BASE" \
+            --head "$BRANCH" \
+            --title "Auto PR: $BRANCH → $BASE" \
+            --body "Automated PR created from push to \`$BRANCH\`, targeting \`$BASE\`." \
+            "${REVIEWER_ARGS[@]}" \
+            && echo "PR created successfully."
