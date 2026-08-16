@@ -7,7 +7,7 @@ name: Auto Create PR
 # The <BASE> prefix (before the first underscore) decides the target branch.
 # ---------------------------------------------------------------------------
 
-"on":
+on:
   push:
     branches:
       - 'feature/**'   # only fire for branches under the feature/ namespace
@@ -62,6 +62,8 @@ jobs:
           # Now strip the leading 'feature/' so we're left with '<BASE>_<name>'.
           # For 'feature/dev_MyThing' this yields 'dev_MyThing'.
           REST="${BRANCH#feature/}"
+
+          echo "Stripped REST'ish = '$REST'"
 
           # Take everything BEFORE the first underscore = the base prefix.
           #   ${var%%pattern} = remove LONGEST match of pattern from the BACK.
