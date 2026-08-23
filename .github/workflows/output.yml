@@ -10,4 +10,4 @@ jobs:
       - name: Output Github Context
         run: |
           echo "${{ toJSON(github) }}"
-          echo "Now leave, now!"
+          echo "Now leave"
